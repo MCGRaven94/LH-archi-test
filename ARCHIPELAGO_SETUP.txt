@@ -4,20 +4,32 @@ This is Lighthouse with an experimental Archipelago module added. It has been CO
 expect bugs, and please report what you see.
 
 1. Provide your own Banjo-Kazooie ROM exactly as for normal Lighthouse (see readme.txt).
-2. Enable the module by adding this to lighthouse.cfg.json (the file Lighthouse keeps all its settings in; close
-   Lighthouse first, and if unsure where it is, run Lighthouse once and look for it):
 
-     "CVars": {
-       "gRemote": {
-         "Archipelago": { "Enabled": 1, "Host": "127.0.0.1", "Port": 18701 }
-       }
-     }
+2. Turn the module on WITHOUT hand-editing JSON. Close Lighthouse, then from this folder run:
 
-   (merge it into the existing "CVars" block rather than adding a second one.)
+       python enable_archipelago.py --enable lighthouse.cfg.json
+
+   (any Python 3 works; the Archipelago install includes one.) It makes a backup first, edits the file as data, and
+   refuses to touch a file that has a problem. To just check a file:   python enable_archipelago.py --check lighthouse.cfg.json
+
 3. Start the "Banjo-Kazooie Lighthouse Client" from the Archipelago launcher and connect it to the server.
 4. Start Lighthouse and create a NEW file while the client is connected. Files created without the client connected
-   are refused on purpose.
+   are refused on purpose. Your own Randomizer settings are left alone.
 
-Supported in-game: Jiggies, abilities, Empty Honeycombs, Mumbo Tokens. Notes, Jinjos and Stop'n'Swop shuffles are not
-supported yet; the game will refuse to start for a slot that uses them.
-Enabling Archipelago switches Lighthouse's own Randomizer "Enable" setting off.
+WHY NOT JUST EDIT THE FILE BY HAND?
+Lighthouse reads lighthouse.cfg.json at launch and rewrites it straight away. Two ordinary mistakes make it silently
+throw your settings away (both reproduced against a real build):
+  * a JSON syntax error (a trailing comma is the classic one): the error is only logged, the file is treated as
+    empty, and it is overwritten with defaults at launch. Every setting is lost.
+  * a second "CVars" block: only the LAST one is kept, so the first block disappears.
+If your settings or edits "don't stick", check for those first (the --check command above reports both).
+
+WHICH lighthouse.cfg.json IS THE REAL ONE?
+In the normal (portable) Windows build the config lives in the folder Lighthouse was STARTED FROM (its working
+directory), which is not always the folder holding Lighthouse.exe: shortcuts, "Open with" and terminals can start it
+somewhere else, and then the game uses (and creates) a different lighthouse.cfg.json there. Start Lighthouse from its
+own folder, e.g. by double-clicking Lighthouse.exe, or "cd" into the folder first. If edits still don't stick, search
+your PC for other lighthouse.cfg.json files.
+
+Supported in-game: Jiggies, abilities, Empty Honeycombs, Mumbo Tokens and Jinjos (Jinjos require Jiggies to be
+shuffled too). Notes and Stop'n'Swop are not supported yet; the game will refuse to start for a slot that uses them.
