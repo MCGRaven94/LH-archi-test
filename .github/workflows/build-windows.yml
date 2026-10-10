@@ -105,6 +105,7 @@ jobs:
           mv config.yml lighthouse-release/
           mv assets lighthouse-release/
           Copy-Item ../kit/ARCHIPELAGO_SETUP.txt lighthouse-release/
+          Copy-Item ../kit/enable_archipelago.py lighthouse-release/
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt" -OutFile "lighthouse-release/gamecontrollerdb.txt"
       - name: Upload build
         uses: actions/upload-artifact@v7
