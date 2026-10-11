@@ -74,10 +74,10 @@ index 0000000..2d3b8c4
 +    { "Mad Monster Mansion Yellow Jinjo", LEVEL_A_MAD_MONSTER_MANSION },
 diff --git a/src/port/Network/Archipelago/Archipelago.cpp b/src/port/Network/Archipelago/Archipelago.cpp
 new file mode 100644
-index 0000000..1d1ba8b
+index 0000000..f346197
 --- /dev/null
 +++ b/src/port/Network/Archipelago/Archipelago.cpp
-@@ -0,0 +1,738 @@
+@@ -0,0 +1,768 @@
 +#ifdef USE_NETWORKING // like Network.h itself: the whole module is compiled out when networking is disabled
 +#include "Archipelago.h"
 +
@@ -106,6 +106,13 @@ index 0000000..1d1ba8b
 +
 +#define CVAR_ARCHIPELAGO(name) "gRemote.Archipelago." name
 +static constexpr int kProtocol = 1;
++
++// The game talks to the Python Archipelago client over a local bridge (NOT to the Archipelago server directly). The
++// address is fixed in code, so nothing in lighthouse.cfg.json can break it. 127.0.0.1 rather than "localhost": the
++// client listens on IPv4 only, and the name could resolve to ::1. Keep the port in sync with DEFAULT_GAME_PORT in
++// the APworld's Client.py.
++static constexpr const char* kBridgeHost = "127.0.0.1";
++static constexpr uint16_t kBridgePort = 18701;
 +
 +/*
 + * STATUS OF EACH PIECE (read before trusting any of it)
@@ -172,8 +179,7 @@ index 0000000..1d1ba8b
 +
 +// =============================================================================================== lifecycle
 +void Archipelago::Start() {
-+    Network::Enable(CVarGetString(CVAR_ARCHIPELAGO("Host"), "127.0.0.1"),
-+                    (uint16_t)CVarGetInteger(CVAR_ARCHIPELAGO("Port"), 18701));
++    Network::Enable(kBridgeHost, kBridgePort);
 +}
 +
 +void Archipelago::Stop() {
@@ -795,6 +801,25 @@ index 0000000..1d1ba8b
 +            ap->Tick();
 +        }
 +    });
++
++    // Status messages. Network callbacks run on the network thread, so they only flip `isConnected`; the toasts are
++    // shown from here, on the game thread.
++    REGISTER_LISTENER(GameFrameUpdate, EVENT_PRIORITY_LOW, [](IEvent*) {
++        static bool announced = false;
++        static bool wasConnected = false;
++        auto* ap = Archipelago::Instance();
++        if (!announced) {
++            announced = true;
++            Toast("Archipelago:", ap->isEnabled ? std::string("module ON, waiting for the client on ") + kBridgeHost +
++                                                      ":" + std::to_string(kBridgePort)
++                                                : std::string("module OFF (Enabled = 0 in lighthouse.cfg.json)"));
++        }
++        const bool connected = ap->isEnabled && ap->isConnected;
++        if (connected != wasConnected) {
++            wasConnected = connected;
++            Toast("Archipelago:", connected ? "connected to the client" : "client disconnected");
++        }
++    });
 +}
 +
 +// Startup wiring (VERIFIED pattern: the self-registration other enhancements use). Re-runs whenever one of the listed
@@ -802,7 +827,14 @@ index 0000000..1d1ba8b
 +static void Archipelago_Init() {
 +    auto* ap = Archipelago::Instance();
 +    Archipelago_RegisterHooks();
-+    if (CVarGetInteger(CVAR_ARCHIPELAGO("Enabled"), 0)) {
++    // ON unless the config explicitly says Enabled = 0. A missing key (for example because the config file was
++    // replaced) therefore leaves the module on instead of silently turning it off.
++    const int32_t enabledInConfig = CVarGetInteger(CVAR_ARCHIPELAGO("Enabled"), -1);
++    const bool enabled = enabledInConfig != 0;
++    SPDLOG_INFO("[Archipelago] bridge {}:{} (fixed in code). gRemote.Archipelago.Enabled in config = {} "
++                "(-1 = not present; treated as ON). Module is {}.",
++                kBridgeHost, kBridgePort, enabledInConfig, enabled ? "ON" : "OFF");
++    if (enabled) {
 +        // NOTE: we deliberately do NOT change the user's native Randomizer "Enable" setting here. CVarSetInteger only
 +        // changes memory, but CVarSave() (run whenever the menu is used) writes *every* CVar, so forcing it would
 +        // silently overwrite the user's saved setting. See the temporary override in the OnSaveLoad listeners instead.
@@ -812,9 +844,7 @@ index 0000000..1d1ba8b
 +    }
 +}
 +
-+static RegisterShipInitFunc archipelagoInit(Archipelago_Init,
-+                                            { CVAR_ARCHIPELAGO("Enabled"), CVAR_ARCHIPELAGO("Host"),
-+                                              CVAR_ARCHIPELAGO("Port") });
++static RegisterShipInitFunc archipelagoInit(Archipelago_Init, { CVAR_ARCHIPELAGO("Enabled") });
 +#endif // USE_NETWORKING
 diff --git a/src/port/Network/Archipelago/Archipelago.h b/src/port/Network/Archipelago/Archipelago.h
 new file mode 100644
