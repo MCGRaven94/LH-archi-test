@@ -12,6 +12,9 @@ on:
 
 env:
   LIGHTHOUSE_REF: ${{ inputs.lighthouse_ref }}
+  # The patch in YOUR repo must contain this marker, and so must the finished Lighthouse.exe. If not, the build fails
+  # with an explanation instead of silently producing an old build.
+  EXPECTED_MARKER: ARCHIPELAGO-MODULE-r6
 
 jobs:
   generate-port-o2r:
@@ -31,6 +34,12 @@ jobs:
           git apply --check ../kit/lighthouse-archipelago.patch
           git apply ../kit/lighthouse-archipelago.patch
           test -f src/port/Network/Archipelago/Archipelago.cpp
+          echo "lighthouse-archipelago.patch sha256: $(sha256sum ../kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          if ! grep -q "$EXPECTED_MARKER" src/port/Network/Archipelago/Archipelago.cpp; then
+            echo "::error::The lighthouse-archipelago.patch in your repository is OLD (it does not contain $EXPECTED_MARKER). Replace it with the one from the newest kit and run the workflow again."
+            exit 1
+          fi
+          echo "OK: patch contains $EXPECTED_MARKER"
       - name: Extract Project Version
         id: extract_version
         working-directory: lighthouse
@@ -76,6 +85,12 @@ jobs:
           git apply --check ../kit/lighthouse-archipelago.patch
           git apply ../kit/lighthouse-archipelago.patch
           test -f src/port/Network/Archipelago/Archipelago.cpp
+          echo "lighthouse-archipelago.patch sha256: $(sha256sum ../kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          if ! grep -q "$EXPECTED_MARKER" src/port/Network/Archipelago/Archipelago.cpp; then
+            echo "::error::The lighthouse-archipelago.patch in your repository is OLD (it does not contain $EXPECTED_MARKER). Replace it with the one from the newest kit and run the workflow again."
+            exit 1
+          fi
+          echo "OK: patch contains $EXPECTED_MARKER"
       - name: Build (same commands as Lighthouse's official Windows job)
         working-directory: lighthouse
         run: |
@@ -84,10 +99,10 @@ jobs:
       - name: Check the Archipelago module made it into the executable
         working-directory: lighthouse
         run: |
-          if (-not (Select-String -Path build/x64/Lighthouse.exe -Pattern "gRemote.Archipelago" -Quiet)) {
-            throw "Archipelago module is not in Lighthouse.exe"
+          if (-not (Select-String -Path build/x64/Lighthouse.exe -Pattern $env:EXPECTED_MARKER -Quiet)) {
+            throw "Lighthouse.exe does not contain $env:EXPECTED_MARKER - this is not the expected build"
           }
-          Write-Host "OK: Archipelago module found in Lighthouse.exe"
+          Write-Host "OK: $env:EXPECTED_MARKER found in Lighthouse.exe"
       - name: Download lighthouse.o2r
         uses: actions/download-artifact@v8
         with:
@@ -110,5 +125,5 @@ jobs:
       - name: Upload build
         uses: actions/upload-artifact@v7
         with:
-          name: Lighthouse-Archipelago-windows
+          name: Lighthouse-Archipelago-windows-r6
           path: lighthouse/lighthouse-release
