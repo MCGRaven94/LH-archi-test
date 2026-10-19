@@ -1,4 +1,4 @@
-name: Build Lighthouse + Archipelago (Windows)
+name: Build Lighthouse + Archipelago r6 (Windows)
 
 # Mirrors the two jobs of Lighthouse's own .github/workflows/main.yml (generate-port-o2r and build-windows), with the
 # Archipelago patch applied to the Lighthouse source first. Run it from the "Actions" tab ("Run workflow").
@@ -25,6 +25,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: kit
+      - name: Show which kit files this run is using
+        shell: bash
+        run: |
+          echo "workflow file: build-windows-r6.yml   (expects $EXPECTED_MARKER)"
+          echo "branch: $GITHUB_REF_NAME   commit: $GITHUB_SHA"
+          ls -la kit
+          echo "patch sha256: $(sha256sum kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          echo "lines in the patch containing the marker: $(grep -c "$EXPECTED_MARKER" kit/lighthouse-archipelago.patch || true)"
       - name: Get Lighthouse and apply the Archipelago patch
         run: |
           git clone https://github.com/HarbourMasters/Lighthouse lighthouse
@@ -75,6 +83,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: kit
+      - name: Show which kit files this run is using
+        shell: bash
+        run: |
+          echo "workflow file: build-windows-r6.yml   (expects $EXPECTED_MARKER)"
+          echo "branch: $GITHUB_REF_NAME   commit: $GITHUB_SHA"
+          ls -la kit
+          echo "patch sha256: $(sha256sum kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          echo "lines in the patch containing the marker: $(grep -c "$EXPECTED_MARKER" kit/lighthouse-archipelago.patch || true)"
       - name: Get Lighthouse and apply the Archipelago patch
         shell: bash
         run: |
