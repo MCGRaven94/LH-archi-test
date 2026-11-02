@@ -72,14 +72,55 @@ index 0000000..2d3b8c4
 +    { "Mad Monster Mansion Orange Jinjo", LEVEL_A_MAD_MONSTER_MANSION },
 +    { "Mad Monster Mansion Pink Jinjo", LEVEL_A_MAD_MONSTER_MANSION },
 +    { "Mad Monster Mansion Yellow Jinjo", LEVEL_A_MAD_MONSTER_MANSION },
+diff --git a/src/port/Network/Archipelago/ApJson.h b/src/port/Network/Archipelago/ApJson.h
+new file mode 100644
+index 0000000..d28ce79
+--- /dev/null
++++ b/src/port/Network/Archipelago/ApJson.h
+@@ -0,0 +1,34 @@
++#pragma once
++#include <cstdint>
++#include <string>
++#include <nlohmann/json.hpp>
++
++// Defensive JSON reading for packets from the Archipelago client.
++//
++// nlohmann's json::value(key, default) only falls back to the default when the key is MISSING. If the key exists but is
++// null (or the wrong type) it THROWS (type_error.302: "type must be string, but is null"). A single null in a packet
++// then made the game drop the whole packet, e.g. the slot data, and refuse every new file. These helpers treat a null
++// or wrong-typed field exactly like a missing one, and never throw.
++namespace ApJson {
++
++inline std::string Str(const nlohmann::json& j, const char* key, const std::string& fallback = std::string()) {
++    if (!j.is_object()) {
++        return fallback;
++    }
++    const auto it = j.find(key);
++    return (it != j.end() && it->is_string()) ? it->get<std::string>() : fallback;
++}
++
++inline int32_t Int(const nlohmann::json& j, const char* key, int32_t fallback = 0) {
++    if (!j.is_object()) {
++        return fallback;
++    }
++    const auto it = j.find(key);
++    return (it != j.end() && it->is_number_integer()) ? it->get<int32_t>() : fallback;
++}
++
++inline bool Bool(const nlohmann::json& value) {
++    return value.is_boolean() && value.get<bool>();
++}
++
++} // namespace ApJson
 diff --git a/src/port/Network/Archipelago/Archipelago.cpp b/src/port/Network/Archipelago/Archipelago.cpp
 new file mode 100644
-index 0000000..e9aedc7
+index 0000000..f145bb3
 --- /dev/null
 +++ b/src/port/Network/Archipelago/Archipelago.cpp
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,917 @@
 +#ifdef USE_NETWORKING // like Network.h itself: the whole module is compiled out when networking is disabled
 +#include "Archipelago.h"
++#include "ApJson.h"
 +
 +#include <algorithm>
 +#include <cstdarg>
@@ -112,8 +153,8 @@ index 0000000..e9aedc7
 +
 +// Bumped on every behavioural change so you can tell exactly which build you are running: it is logged at startup,
 +// shown in the startup toast, and kBuildMarker is a fixed string the build workflow searches the finished exe for.
-+static constexpr const char* kModuleVersion = "r6";
-+static constexpr const char* kBuildMarker = "ARCHIPELAGO-MODULE-r6";
++static constexpr const char* kModuleVersion = "r7";
++static constexpr const char* kBuildMarker = "ARCHIPELAGO-MODULE-r7";
 +
 +// The game talks to the Python Archipelago client over a local bridge (NOT to the Archipelago server directly). The
 +// address is fixed in code, so nothing in lighthouse.cfg.json can break it. 127.0.0.1 rather than "localhost": the
@@ -390,7 +431,7 @@ index 0000000..e9aedc7
 +        std::lock_guard<std::mutex> lock(mutex);
 +        std::deque<nlohmann::json> keep;
 +        for (auto& p : incoming) {
-+            if (p.value("type", "") != "item") {
++            if (ApJson::Str(p, "type") != "item") {
 +                keep.push_back(p);
 +            }
 +        }
@@ -463,14 +504,16 @@ index 0000000..e9aedc7
 +
 +// =============================================================================================== incoming
 +void Archipelago::HandleSlot(const nlohmann::json& p) {
-+    if (p.value("protocol", 0) != kProtocol) {
-+        SPDLOG_ERROR("[Archipelago] protocol mismatch: client sent {}, game speaks {}", p.value("protocol", 0), kProtocol);
++    if (ApJson::Int(p, "protocol", 0) != kProtocol) {
++        SPDLOG_ERROR("[Archipelago] protocol mismatch: client sent {}, game speaks {}", ApJson::Int(p, "protocol", 0), kProtocol);
 +        Toast("Archipelago:", "Client/game protocol mismatch. Update both.", true);
 +        return;
 +    }
 +    std::unordered_map<std::string, bool> newShuffled;
-+    for (auto& [category, value] : p.at("shuffled").items()) {
-+        newShuffled[category] = value.get<bool>();
++    if (const auto shuffledJson = p.find("shuffled"); shuffledJson != p.end() && shuffledJson->is_object()) {
++        for (auto& [category, value] : shuffledJson->items()) {
++            newShuffled[category] = ApJson::Bool(value);
++        }
 +    }
 +    for (auto& [category, on] : newShuffled) {
 +        if (!on) {
@@ -509,23 +552,25 @@ index 0000000..e9aedc7
 +        parts.push_back(category + (on ? "=1" : "=0"));
 +    }
 +    std::sort(parts.begin(), parts.end());
-+    std::string signature = p.value("seed", "") + "|" + p.value("slot", "");
++    std::string signature = ApJson::Str(p, "seed") + "|" + ApJson::Str(p, "slot");
 +    for (auto& part : parts) {
 +        signature += "|" + part;
 +    }
-+    signature += "|" + (p.contains("vanilla_checks") ? p.at("vanilla_checks").dump() : std::string());
++    signature += "|" + (p.contains("vanilla_checks") ? p.at("vanilla_checks").dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) : std::string());
 +    if (slotReceived && signature == slotSignature) {
 +        return;
 +    }
 +    slotSignature = signature;
 +
 +    shuffled = std::move(newShuffled);
-+    seed = p.value("seed", "");
-+    slotName = p.value("slot", "");
++    seed = ApJson::Str(p, "seed");
++    slotName = ApJson::Str(p, "slot");
 +    vanillaChecks.clear();
-+    if (p.contains("vanilla_checks")) {
-+        for (auto& n : p["vanilla_checks"]) {
-+            vanillaChecks.insert(n.get<std::string>());
++    if (const auto vanillaJson = p.find("vanilla_checks"); vanillaJson != p.end() && vanillaJson->is_array()) {
++        for (auto& n : *vanillaJson) {
++            if (n.is_string()) {
++                vanillaChecks.insert(n.get<std::string>());
++            }
 +        }
 +    }
 +    apSeedId = (int32_t)(Ship_Hash(seed + "|" + slotName) & 0x7FFFFFFF);
@@ -559,7 +604,11 @@ index 0000000..e9aedc7
 +}
 +
 +bool Archipelago::HandleItem(const nlohmann::json& p) {
-+    int32_t index = p.at("index").get<int32_t>();
++    const int32_t index = ApJson::Int(p, "index", -1);
++    if (index < 0) {
++        SPDLOG_WARN("[Archipelago] ignoring an item packet without a valid index");
++        return true;
++    }
 +    if (index < receivedIndex) {
 +        return true; // already applied (the client replays from our hello index)
 +    }
@@ -567,7 +616,7 @@ index 0000000..e9aedc7
 +        SPDLOG_WARN("[Archipelago] item {} arrived before {}; waiting for the replay", index, receivedIndex);
 +        return true;
 +    }
-+    if (!ApplyItem(p.at("name").get<std::string>())) {
++    if (!ApplyItem(ApJson::Str(p, "name"))) {
 +        return false;
 +    }
 +    receivedIndex++;
@@ -576,10 +625,10 @@ index 0000000..e9aedc7
 +    ack["type"] = "ack";
 +    ack["index"] = index;
 +    SendJsonToRemote(ack);
-+    const std::string itemName = p.value("name", "an item");
-+    SPDLOG_INFO("[Archipelago] applied item #{} '{}' from {}", index, itemName, p.value("sender", ""));
++    const std::string itemName = ApJson::Str(p, "name", "an item");
++    SPDLOG_INFO("[Archipelago] applied item #{} '{}' from {}", index, itemName, ApJson::Str(p, "sender"));
 +    if (itemName != "Note") { // up to 900 of these: no toast for each
-+        Toast(p.value("sender", ""), "sent you " + itemName);
++        Toast(ApJson::Str(p, "sender"), "sent you " + itemName);
 +    }
 +    return true;
 +}
@@ -594,7 +643,14 @@ index 0000000..e9aedc7
 +            idByName[check.name] = (int32_t)id;
 +        }
 +    }
-+    for (auto& n : p.at("names")) {
++    const auto namesJson = p.find("names");
++    if (namesJson == p.end() || !namesJson->is_array()) {
++        return;
++    }
++    for (auto& n : *namesJson) {
++        if (!n.is_string()) {
++            continue;
++        }
 +        auto it = idByName.find(n.get<std::string>());
 +        if (it != idByName.end() && IsApControlled((RandoCheckId)it->second) &&
 +            !RANDO_SAVE_CHECKS[it->second].obtained) {
@@ -614,7 +670,7 @@ index 0000000..e9aedc7
 +    std::deque<nlohmann::json> retry; // items that must wait, kept in order
 +    for (auto& p : batch) {
 +        try {
-+            const std::string type = p.at("type").get<std::string>();
++            const std::string type = ApJson::Str(p, "type");
 +            if (type == "slot") {
 +                HandleSlot(p);
 +            } else if (type == "checked") {
@@ -630,7 +686,8 @@ index 0000000..e9aedc7
 +                // Otherwise drop it: OnFileActivated's hello makes the client replay from the right index.
 +            }
 +        } catch (const std::exception& e) {
-+            SPDLOG_ERROR("[Archipelago] bad packet: {}", e.what());
++            SPDLOG_ERROR("[Archipelago] bad packet ({}): {}", e.what(),
++                         p.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).substr(0, 400));
 +        }
 +    }
 +    if (!retry.empty()) {
