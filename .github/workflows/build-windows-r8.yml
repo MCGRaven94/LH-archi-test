@@ -1,0 +1,153 @@
+name: Build Lighthouse + Archipelago r8 (Windows)
+
+# Mirrors the two jobs of Lighthouse's own .github/workflows/main.yml (generate-port-o2r and build-windows), with the
+# Archipelago patch applied to the Lighthouse source first. Run it from the "Actions" tab ("Run workflow").
+on:
+  workflow_dispatch:
+    inputs:
+      lighthouse_ref:
+        description: "Lighthouse commit to build. The patch was written and compile-tested against this one."
+        default: "5c948c59e046a2a194dfb7e1d7d2b3046b3fbab7"
+        required: true
+
+env:
+  LIGHTHOUSE_REF: ${{ inputs.lighthouse_ref }}
+  # The patch in YOUR repo must contain this marker, and so must the finished Lighthouse.exe. If not, the build fails
+  # with an explanation instead of silently producing an old build.
+  EXPECTED_MARKER: ARCHIPELAGO-MODULE-r8
+
+jobs:
+  generate-port-o2r:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Don't rewrite line endings (the patch must stay byte-exact)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          path: kit
+      - name: Show which kit files this run is using
+        shell: bash
+        run: |
+          echo "workflow file: build-windows-r8.yml   (expects $EXPECTED_MARKER)"
+          echo "branch: $GITHUB_REF_NAME   commit: $GITHUB_SHA"
+          ls -la kit
+          echo "patch sha256: $(sha256sum kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          echo "lines in the patch containing the marker: $(grep -c "$EXPECTED_MARKER" kit/lighthouse-archipelago.patch || true)"
+      - name: Get Lighthouse and apply the Archipelago patch
+        run: |
+          git clone https://github.com/HarbourMasters/Lighthouse lighthouse
+          cd lighthouse
+          git checkout "$LIGHTHOUSE_REF"
+          git submodule update --init --recursive
+          git apply --check ../kit/lighthouse-archipelago.patch
+          git apply ../kit/lighthouse-archipelago.patch
+          test -f src/port/Network/Archipelago/Archipelago.cpp
+          echo "lighthouse-archipelago.patch sha256: $(sha256sum ../kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          if ! grep -q "$EXPECTED_MARKER" src/port/Network/Archipelago/Archipelago.cpp; then
+            echo "::error::The lighthouse-archipelago.patch in your repository is OLD (it does not contain $EXPECTED_MARKER). Replace it with the one from the newest kit and run the workflow again."
+            exit 1
+          fi
+          echo "OK: patch contains $EXPECTED_MARKER"
+      - name: Extract Project Version
+        id: extract_version
+        working-directory: lighthouse
+        run: |
+          VERSION=$(grep -oP '^\s*project\s*\([^)]*VERSION\s+\K[0-9\.]+' CMakeLists.txt)
+          echo "Found version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Install dependencies
+        run: sudo apt-get install gcc g++ git cmake ninja-build lsb-release
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2.23
+        with:
+          key: ${{ runner.os }}-o2r-ccache-${{ env.LIGHTHOUSE_REF }}
+      - name: Generate lighthouse.o2r
+        working-directory: lighthouse
+        run: |
+          export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+          make -C Torch type=release -j3
+          cp -r ./libultraship/src/fast/shaders ./port
+          Torch/cmake-build-release/torch pack port lighthouse.o2r o2r -u ${{ steps.extract_version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse.o2r
+          path: lighthouse/lighthouse.o2r
+          retention-days: 1
+
+  build-windows:
+    needs: generate-port-o2r
+    runs-on: windows-2022
+    steps:
+      - name: Don't rewrite line endings (the patch must stay byte-exact)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          path: kit
+      - name: Show which kit files this run is using
+        shell: bash
+        run: |
+          echo "workflow file: build-windows-r8.yml   (expects $EXPECTED_MARKER)"
+          echo "branch: $GITHUB_REF_NAME   commit: $GITHUB_SHA"
+          ls -la kit
+          echo "patch sha256: $(sha256sum kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          echo "lines in the patch containing the marker: $(grep -c "$EXPECTED_MARKER" kit/lighthouse-archipelago.patch || true)"
+      - name: Get Lighthouse and apply the Archipelago patch
+        shell: bash
+        run: |
+          git clone https://github.com/HarbourMasters/Lighthouse lighthouse
+          cd lighthouse
+          git checkout "$LIGHTHOUSE_REF"
+          git submodule update --init --recursive
+          git apply --check ../kit/lighthouse-archipelago.patch
+          git apply ../kit/lighthouse-archipelago.patch
+          test -f src/port/Network/Archipelago/Archipelago.cpp
+          echo "lighthouse-archipelago.patch sha256: $(sha256sum ../kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
+          if ! grep -q "$EXPECTED_MARKER" src/port/Network/Archipelago/Archipelago.cpp; then
+            echo "::error::The lighthouse-archipelago.patch in your repository is OLD (it does not contain $EXPECTED_MARKER). Replace it with the one from the newest kit and run the workflow again."
+            exit 1
+          fi
+          echo "OK: patch contains $EXPECTED_MARKER"
+      - name: Build (same commands as Lighthouse's official Windows job)
+        working-directory: lighthouse
+        run: |
+          cmake -S . -B "build/x64" -G "Visual Studio 17 2022" -T v143 -A x64
+          cmake --build ./build/x64 --config Release --parallel 10
+      - name: Check the Archipelago module made it into the executable
+        working-directory: lighthouse
+        run: |
+          # Raw-byte search (more reliable than Select-String on a binary) with a control string that is always present.
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("build/x64/Lighthouse.exe"))
+          $control = $text.Contains("Starting Lighthouse version")
+          $module = $text.Contains("gRemote.Archipelago")
+          $marker = $text.Contains($env:EXPECTED_MARKER)
+          Write-Host "control string 'Starting Lighthouse version' ... $control (must be True)"
+          Write-Host "module string 'gRemote.Archipelago' .......... $module"
+          Write-Host "marker '$($env:EXPECTED_MARKER)' ........ $marker"
+          if (-not $control) { throw "The string search self-test failed, so this check cannot be trusted" }
+          if (-not $marker) { throw "Lighthouse.exe does not contain $env:EXPECTED_MARKER - this is not the expected build" }
+          Write-Host "OK: $env:EXPECTED_MARKER found in Lighthouse.exe"
+      - name: Download lighthouse.o2r
+        uses: actions/download-artifact@v8
+        with:
+          name: lighthouse.o2r
+          path: ./lighthouse/build/x64
+      - name: Create Package
+        working-directory: lighthouse
+        run: |
+          mkdir lighthouse-release
+          mkdir lighthouse-release/debug
+          mv build/x64/Lighthouse.exe lighthouse-release/
+          mv build/x64/lighthouse.o2r lighthouse-release/
+          mv build/x64/*.pdb lighthouse-release/debug/
+          mv README.md lighthouse-release/readme.txt
+          mv config.yml lighthouse-release/
+          mv assets lighthouse-release/
+          Copy-Item ../kit/ARCHIPELAGO_SETUP.txt lighthouse-release/
+          Copy-Item ../kit/enable_archipelago.py lighthouse-release/
+          Copy-Item ../kit/check_build.ps1 lighthouse-release/
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt" -OutFile "lighthouse-release/gamecontrollerdb.txt"
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: Lighthouse-Archipelago-windows-r8
+          path: lighthouse/lighthouse-release
