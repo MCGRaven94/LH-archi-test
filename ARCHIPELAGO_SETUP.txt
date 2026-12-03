@@ -48,17 +48,17 @@ Manager that no Lighthouse.exe is left running), then:
   - Marker KEPT but Archipelago "disabled" -> something drops only the Archipelago block.
   Please report which, and the output of both --check runs.
 
-WHICH BUILD AM I RUNNING?  (build r7)
+WHICH BUILD AM I RUNNING?  (build r8)
 Run this from the Lighthouse folder (it is also in the download as check_build.ps1):
     powershell -ExecutionPolicy Bypass -File .\check_build.ps1
-It searches the exe for three strings: a CONTROL that is always present, the module, and the r7 marker. Read it like this:
-    control True,  r7 marker True ............ this is the r7 build.
+It searches the exe for three strings: a CONTROL that is always present, the module, and the r8 marker. Read it like this:
+    control True,  r8 marker True ............ this is the r8 build.
     control True,  module True, marker False . built from an OLDER patch.
     control True,  module False .............. no Archipelago module in this exe.
     control False ............................ the search failed; use the log file below instead.
 The log file is the final word. Start Lighthouse once, then:
     Select-String -Path .\logs\Lighthouse.log -Pattern 'Archipelago' | Select-Object -First 5
-An r7 build prints a line starting "[Archipelago] module r7 (ARCHIPELAGO-MODULE-r7) - bridge 127.0.0.1:18701".
+An r8 build prints a line starting "[Archipelago] module r8 (ARCHIPELAGO-MODULE-r8) - bridge 127.0.0.1:18701".
 
 Supported in-game: Jiggies, abilities, Empty Honeycombs, Mumbo Tokens, Jinjos (Jinjos require Jiggies to be shuffled
 too), Notes and Stop'n'Swop.

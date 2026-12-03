@@ -114,10 +114,10 @@ index 0000000..d28ce79
 +} // namespace ApJson
 diff --git a/src/port/Network/Archipelago/Archipelago.cpp b/src/port/Network/Archipelago/Archipelago.cpp
 new file mode 100644
-index 0000000..f145bb3
+index 0000000..e06303e
 --- /dev/null
 +++ b/src/port/Network/Archipelago/Archipelago.cpp
-@@ -0,0 +1,917 @@
+@@ -0,0 +1,972 @@
 +#ifdef USE_NETWORKING // like Network.h itself: the whole module is compiled out when networking is disabled
 +#include "Archipelago.h"
 +#include "ApJson.h"
@@ -153,8 +153,8 @@ index 0000000..f145bb3
 +
 +// Bumped on every behavioural change so you can tell exactly which build you are running: it is logged at startup,
 +// shown in the startup toast, and kBuildMarker is a fixed string the build workflow searches the finished exe for.
-+static constexpr const char* kModuleVersion = "r7";
-+static constexpr const char* kBuildMarker = "ARCHIPELAGO-MODULE-r7";
++static constexpr const char* kModuleVersion = "r8";
++static constexpr const char* kBuildMarker = "ARCHIPELAGO-MODULE-r8";
 +
 +// The game talks to the Python Archipelago client over a local bridge (NOT to the Archipelago server directly). The
 +// address is fixed in code, so nothing in lighthouse.cfg.json can break it. 127.0.0.1 rather than "localhost": the
@@ -284,6 +284,38 @@ index 0000000..f145bb3
 +        return false;
 +    }
 +    return vanillaChecks.count(it->second.name) == 0;
++}
++
++bool Archipelago::IsPoolManagedVanilla(RandoCheckId id) const {
++    auto it = Rando::StaticData::Checks.find(id);
++    if (it == Rando::StaticData::Checks.end()) {
++        return false;
++    }
++    const char* category = CategoryOf(it->second.randoCheckType);
++    if (!category) {
++        return false;
++    }
++    auto s = shuffled.find(category);
++    return s != shuffled.end() && s->second && vanillaChecks.count(it->second.name) != 0;
++}
++
++void Archipelago::LogPoolState(const char* where) {
++    int apControlled = 0;
++    int poolManaged = 0;
++    int inPool = 0;
++    for (auto& entry : Rando::Logic::shuffledPool) {
++        inPool++;
++        apControlled += IsApControlled(entry.randoCheckId) ? 1 : 0;
++        poolManaged += IsPoolManagedVanilla(entry.randoCheckId) ? 1 : 0;
++    }
++    auto opt = [&](RandoOptionId option) {
++        return (int)gameFile_saveData[selectedFileNum].shipSaveData.randoSaveData.randoSaveOption[option].optionValue;
++    };
++    SPDLOG_INFO("[Archipelago] pool state at {}: IS_RANDO={} pool={} (Archipelago locations {}, identity-managed vanilla {}); "
++                "options jiggies={} molehills={} honeycombs={} tokens={} jinjos={} notes={} sns={}",
++                where, IS_RANDO ? 1 : 0, inPool, apControlled, poolManaged, opt(RO_SHUFFLE_JIGGIES), opt(RO_SHUFFLE_MOLEHILLS),
++                opt(RO_SHUFFLE_EMPTY_HONEYCOMBS), opt(RO_SHUFFLE_MUMBO_TOKENS), opt(RO_SHUFFLE_JINJOS), opt(RO_SHUFFLE_MUSIC_NOTES),
++                opt(RO_SHUFFLE_STOP_N_SWOP));
 +}
 +
 +// A counter increase is a *local pickup* (and must be vetoed) only if it directly follows the matching collect
@@ -421,6 +453,7 @@ index 0000000..f145bb3
 +void Archipelago::EnsurePool() {
 +    if (IS_RANDO && Rando::Logic::shuffledPool.empty()) {
 +        Rando::Logic::GeneratePoolFromSaveData(&gameFile_saveData[selectedFileNum]);
++        LogPoolState("EnsurePool (the pool had been empty and was rebuilt)");
 +    }
 +}
 +
@@ -471,7 +504,13 @@ index 0000000..f145bb3
 +    // Mark the checks Archipelago controls. The shuffle pool itself is rebuilt from these flags by EnsurePool():
 +    // the native OnSaveLoad listener clears Logic::shuffledPool on every load, so anything pushed here would be lost.
 +    for (auto& [id, check] : Rando::StaticData::Checks) {
-+        if (IsApControlled(id)) {
++        // InitializeSaveData leaves randoCheckId at 0 (RC_UNKNOWN): a native file gets it from the pool entries when the pool is
++        // saved, but we build the save ourselves. Without this, GeneratePoolFromSaveData makes EVERY pool entry "check 0", and
++        // Lighthouse's lookups (IsCheckShuffled, GetShuffledObject, CheckObtainedEX) never match anything: no pickup is ever
++        // swapped for a reportable object and every molehill gets an empty object ("find another molehill").
++        // (Observed in a real run: the pool held 1200 entries but counted 0 Archipelago locations.)
++        rando.randoSaveCheck[id].randoCheckId = id;
++        if (IsApControlled(id) || IsPoolManagedVanilla(id)) {
 +            rando.randoSaveCheck[id].isShuffled = true;
 +        }
 +    }
@@ -888,6 +927,16 @@ index 0000000..f145bb3
 +        auto* ap = Archipelago::Instance();
 +        if (ap->isEnabled) {
 +            ap->EnsurePool();
++            ap->LogPoolState("OnGameStart");
++        }
++    });
++
++    // Lighthouse decides, for every pickup that spawns, whether to swap it for a randomizer object, and that decision reads the
++    // shuffle pool. Make sure the pool is populated first. Costs one emptiness test per spawn.
++    REGISTER_LISTENER(OnActorSpawn, EVENT_PRIORITY_HIGH, [](IEvent*) {
++        auto* ap = Archipelago::Instance();
++        if (ap->isEnabled && IS_RANDO) {
++            ap->EnsurePool();
 +        }
 +    });
 +
@@ -903,10 +952,16 @@ index 0000000..f145bb3
 +    REGISTER_LISTENER(OnRandoCheckObtained, EVENT_PRIORITY_NORMAL, [](IEvent* event) {
 +        auto* ap = Archipelago::Instance();
 +        if (!ap->IsApFile()) {
++            if (ap->isEnabled) {
++                SPDLOG_WARN("[Archipelago] a check was obtained but this is not an active Archipelago file (connected {}, slot data {}, "
++                            "file valid {}); nothing is sent", ap->isConnected ? 1 : 0, ap->slotReceived ? 1 : 0, ap->fileValid ? 1 : 0);
++            }
 +            return;
 +        }
 +        auto* e = reinterpret_cast<OnRandoCheckObtained*>(event);
 +        RandoCheckId id = (RandoCheckId)e->randoCheckId;
++        SPDLOG_INFO("[Archipelago] check obtained: {} (Archipelago location: {})", Rando::StaticData::Checks[id].name,
++                    ap->IsApControlled(id) ? "yes" : "no");
 +        if (ap->IsApControlled(id)) {
 +            ap->SendCheck(Rando::StaticData::Checks[id].name);
 +        }
@@ -1037,10 +1092,10 @@ index 0000000..f145bb3
 +#endif // USE_NETWORKING
 diff --git a/src/port/Network/Archipelago/Archipelago.h b/src/port/Network/Archipelago/Archipelago.h
 new file mode 100644
-index 0000000..f90f5d6
+index 0000000..6041d6f
 --- /dev/null
 +++ b/src/port/Network/Archipelago/Archipelago.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,104 @@
 +#pragma once
 +#if defined(__cplusplus) && defined(USE_NETWORKING)
 +#include <deque>
@@ -1111,6 +1166,12 @@ index 0000000..f90f5d6
 +    // ---- queries ----
 +    bool IsApFile() const;                       // AP active AND the loaded file is this seed's file
 +    bool IsApControlled(RandoCheckId id) const;
++    // A check of a SHUFFLED category that is left vanilla (e.g. the six Spiral Mountain tutorial molehills). Lighthouse's hooks
++    // for a shuffled category look every check of that category up in the shuffle pool and hand an EMPTY object to anything not
++    // in it (Bottles then says "find another molehill" and teaches nothing). So these stay in the pool as identity placements:
++    // the game handles them as in vanilla, but they are NOT Archipelago locations.
++    bool IsPoolManagedVanilla(RandoCheckId id) const;
++    void LogPoolState(const char* where);
 +    bool ConsumeLocalPickup(int32_t item);       // VB_ITEM_ADJUST_BY_DIFF veto decision
 +
 +    // ---- protocol ----
