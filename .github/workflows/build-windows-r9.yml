@@ -1,4 +1,4 @@
-name: Build Lighthouse + Archipelago r8 (Windows)
+name: Build Lighthouse + Archipelago r9 (Windows)
 
 # Mirrors the two jobs of Lighthouse's own .github/workflows/main.yml (generate-port-o2r and build-windows), with the
 # Archipelago patch applied to the Lighthouse source first. Run it from the "Actions" tab ("Run workflow").
@@ -14,7 +14,7 @@ env:
   LIGHTHOUSE_REF: ${{ inputs.lighthouse_ref }}
   # The patch in YOUR repo must contain this marker, and so must the finished Lighthouse.exe. If not, the build fails
   # with an explanation instead of silently producing an old build.
-  EXPECTED_MARKER: ARCHIPELAGO-MODULE-r8
+  EXPECTED_MARKER: ARCHIPELAGO-MODULE-r9
 
 jobs:
   generate-port-o2r:
@@ -28,7 +28,7 @@ jobs:
       - name: Show which kit files this run is using
         shell: bash
         run: |
-          echo "workflow file: build-windows-r8.yml   (expects $EXPECTED_MARKER)"
+          echo "workflow file: build-windows-r9.yml   (expects $EXPECTED_MARKER)"
           echo "branch: $GITHUB_REF_NAME   commit: $GITHUB_SHA"
           ls -la kit
           echo "patch sha256: $(sha256sum kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
@@ -86,7 +86,7 @@ jobs:
       - name: Show which kit files this run is using
         shell: bash
         run: |
-          echo "workflow file: build-windows-r8.yml   (expects $EXPECTED_MARKER)"
+          echo "workflow file: build-windows-r9.yml   (expects $EXPECTED_MARKER)"
           echo "branch: $GITHUB_REF_NAME   commit: $GITHUB_SHA"
           ls -la kit
           echo "patch sha256: $(sha256sum kit/lighthouse-archipelago.patch | cut -d' ' -f1)"
@@ -149,5 +149,5 @@ jobs:
       - name: Upload build
         uses: actions/upload-artifact@v7
         with:
-          name: Lighthouse-Archipelago-windows-r8
+          name: Lighthouse-Archipelago-windows-r9
           path: lighthouse/lighthouse-release
